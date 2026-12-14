@@ -1,0 +1,59 @@
+# LEEWAY HEADER — DO NOT REMOVE
+# DISCOVERY_PIPELINE: Voice → Intent → Location → Vertical → Ranking → Render
+# REGION: LEEWAY.FORMULA.RUNTIME.QUALIFICATION
+# TAG: LEEWAY.FORMULA.CROSS_SPAWN.LOCK_RESOLUTION
+# 5WH:
+# WHAT = Resolve a narrowly scoped security lockfile candidate using npm.
+# WHY = Repair critical dependency audit failure without altering Formula or inventing integrity.
+# WHO = Formula maintainers and authorized outside support.
+# WHERE = .github/workflows/formula-lock-resolution-candidate.yml
+# WHEN = 2026-12-14.
+# HOW = Read-only GitHub runner, npm registry resolution, narrow diff gate and original audit.
+# LICENSE: Existing repository terms remain unchanged.
+name: Formula security lock resolution candidate
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/formula-lock-resolution-candidate.yml'
+permissions:
+  contents: read
+jobs:
+  resolve:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Resolve only cross-spawn from npm registry
+        shell: bash
+        run: |
+          git rev-parse HEAD
+          cp runtime/package-lock.json "$RUNNER_TEMP/formula-lock-before.json"
+          npm update cross-spawn --prefix runtime --package-lock-only --ignore-scripts --no-audit --no-fund --registry=https://registry.npmjs.org
+          node --input-type=module <<'JS'
+          import fs from 'node:fs';
+          import assert from 'node:assert/strict';
+          const before = JSON.parse(fs.readFileSync(process.env.RUNNER_TEMP + '/formula-lock-before.json'));
+          const after = JSON.parse(fs.readFileSync('runtime/package-lock.json'));
+          const key = 'node_modules/cross-spawn';
+          const entry = after.packages[key];
+          console.log('RESOLVED_CROSS_SPAWN=' + JSON.stringify(entry));
+          const changed = [...new Set([...Object.keys(before.packages), ...Object.keys(after.packages)])].filter(k => JSON.stringify(before.packages[k]) !== JSON.stringify(after.packages[k]));
+          console.log('CHANGED_PACKAGE_KEYS=' + JSON.stringify(changed));
+          assert.deepEqual(changed, [key]);
+          assert.match(entry.version, /^7\.(?:[2-9]|[1-9][0-9]+)\.[0-9]+$|^7\.1\.(?:[1-9][0-9]*)$/);
+          assert.match(entry.integrity, /^sha512-/);
+          assert.equal(entry.resolved, 'https://registry.npmjs.org/cross-spawn/-/cross-spawn-' + entry.version + '.tgz');
+          delete before.packages[key];
+          delete after.packages[key];
+          assert.deepEqual(after, before);
+          JS
+          git diff --exit-code -- runtime/package.json
+          git diff -- runtime/package-lock.json
+      - name: Run original security audit
+        run: npm audit --prefix runtime --package-lock-only --ignore-scripts --audit-level=low
